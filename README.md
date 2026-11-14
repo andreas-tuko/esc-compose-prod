@@ -53,18 +53,20 @@ Primary DB         Cache & Broker    Worker & Beat
 
 ---
 
-## 🚦 Traefik Routing & Dual-Router Rollback
+## 🚦 Traefik Routing & Priority-Router Rollback
 
-The production Traefik configuration implements three distinct priority routers to guarantee zero downtime and graceful rollbacks:
+The production Traefik configuration implements four distinct priority routers to guarantee zero downtime and graceful rollbacks:
 
-1. **Backend High-Priority Router (Priority 100)**:
+1. **Email Router (Priority 110)**:
+   Routes `/emails/*` directly to Django for Resend webhooks and RFC 8058 one-click unsubscribe requests, without the general API rate-limit middleware.
+2. **Backend High-Priority Router (Priority 100)**:
    Routes all API endpoints, admin panels, static assets, and media directly to Django Daphne:
    - API endpoints: `/api/*`, `/e/api/*`, `/posts/api/*`, `/pages/api/*`, `/account/api/*`
    - Admin & operational portals: `/admin/*`, `/daddy/*`, `/billing/*`, `/analytics/*`, `/silk/*`
    - System assets: `/static/*`, `/media/*`, `/health/*`, `robots.txt`, `sitemap*.xml`
-2. **Headless Frontend Router (Priority 50)**:
+3. **Headless Frontend Router (Priority 50)**:
    Routes all standard browser traffic to the SvelteKit Node.js SSR container on port 3000.
-3. **Django Fallback Router (Priority 10)**:
+4. **Django Fallback Router (Priority 10)**:
    If the frontend container is stopped or scaled down during maintenance, Traefik immediately falls back to routing traffic to Django's built-in server-rendered templates without returning 502 Bad Gateway errors.
 
 ---
@@ -77,7 +79,10 @@ The production Traefik configuration implements three distinct priority routers 
 | **`frontend`** | `andreastuko/esc-frontend:latest` | 1 | Headless SvelteKit SSR application (3000 internal) |
 | **`web`** | `andreastuko/esc:latest` | 2 | Django ASGI Daphne application (8000 internal) |
 | **`migrator`** | `andreastuko/esc:latest` | 1 (one-shot) | Database migration runner (`migrate` on primary & analytics DBs) |
-| **`celery_worker`** | `andreastuko/esc:latest` | 1 | Asynchronous task processor (GeoIP, thumbnails, notifications) |
+| **`celery_worker`** | `andreastuko/esc:latest` | 1 | General asynchronous task processor (GeoIP, thumbnails, notifications) |
+| **`celery_email_transactional`** | `andreastuko/esc:latest` | 1 | Transactional/system email delivery queue (`emails.transactional`) |
+| **`celery_email_bulk`** | `andreastuko/esc:latest` | 1 | Promotional email delivery queue (`emails.bulk`) |
+| **`celery_email_control`** | `andreastuko/esc:latest` | 1 | Email scheduling, retries, webhooks, and recovery (`emails.control`) |
 | **`celery_beat`** | `andreastuko/esc:latest` | 1 | Periodic task scheduler (backups, subscriptions, cleanups) |
 | **`postgres`** | `postgres:17-alpine` | 1 | Primary relational database storage |
 | **`redis`** | `redis:8-alpine` | 1 | In-memory key-value cache and Celery message broker |
@@ -175,8 +180,11 @@ REDIS_MAXMEMORY=160mb
 MIGRATOR_MEM_LIMIT=320M
 WEB_MEM_LIMIT=384M
 FRONTEND_MEM_LIMIT=256M
-CELERY_WORKER_MEM_LIMIT=320M
-CELERY_BEAT_MEM_LIMIT=320M
+CELERY_WORKER_MEM_LIMIT=256M
+CELERY_BEAT_MEM_LIMIT=128M
+CELERY_EMAIL_TRANSACTIONAL_MEM_LIMIT=192M
+CELERY_EMAIL_BULK_MEM_LIMIT=128M
+CELERY_EMAIL_CONTROL_MEM_LIMIT=96M
 
 # ── Recommended for 6 GB+ Host (Uncomment to apply) ─────────────
 # WEB_REPLICAS=2
@@ -245,6 +253,16 @@ DATABASE_URL=postgresql://esc_user:your-postgres-password@postgres:5432/esc_db
 ANALYTICS_DATABASE_URL=postgresql://esc_user:your-postgres-password@postgres:5432/analytics_db
 REDIS_URL=redis://redis:6379/0
 
+# Durable Email Delivery (Resend + Svix)
+RESEND_API_KEY=re_your-resend-api-key
+RESEND_WEBHOOK_SIGNING_SECRET=whsec_your-svix-signing-secret
+EMAIL_CONTEXT_ENCRYPTION_KEY=your-dedicated-context-encryption-key
+EMAIL_CONTEXT_ENCRYPTION_KEY_FALLBACKS=
+DEFAULT_FROM_EMAIL=noreply@yourdomain.com
+SITE_URL=https://yourdomain.com
+EMAIL_DAILY_QUOTA=100
+EMAIL_MONTHLY_QUOTA=3000
+
 # Dokploy Host Resource Defaults (Tuned for 2.5 GB VPS)
 WEB_REPLICAS=2
 POSTGRES_MEM_LIMIT=320M
@@ -253,8 +271,11 @@ REDIS_MAXMEMORY=160mb
 MIGRATOR_MEM_LIMIT=320M
 WEB_MEM_LIMIT=384M
 FRONTEND_MEM_LIMIT=256M
-CELERY_WORKER_MEM_LIMIT=320M
-CELERY_BEAT_MEM_LIMIT=320M
+CELERY_WORKER_MEM_LIMIT=256M
+CELERY_BEAT_MEM_LIMIT=128M
+CELERY_EMAIL_TRANSACTIONAL_MEM_LIMIT=192M
+CELERY_EMAIL_BULK_MEM_LIMIT=128M
+CELERY_EMAIL_CONTROL_MEM_LIMIT=96M
 
 # Cloudflare Origin CA & Edge Tokens
 CLOUDFLARE_API_TOKEN=your-cloudflare-api-token

@@ -126,6 +126,13 @@ services:
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
       - "traefik.enable=true"
+      # ── Email Router (priority 110): webhooks and one-click unsubscribe ──
+      - "traefik.http.routers.django-emails.rule=(Host(`${DOMAIN_NAME:?DOMAIN_NAME is required}`) || Host(`www.${DOMAIN_NAME:?DOMAIN_NAME is required}`)) && PathPrefix(`/emails`)"
+      - "traefik.http.routers.django-emails.priority=110"
+      - "traefik.http.routers.django-emails.entrypoints=websecure"
+      - "traefik.http.routers.django-emails.tls=true"
+      - "traefik.http.routers.django-emails.service=django"
+      - "traefik.http.routers.django-emails.middlewares=sec-headers"
       # ── High-Priority Backend Router (priority 100): APIs, Admin, Media, Static, Sitemaps ──
       - "traefik.http.routers.django.rule=(Host(`${DOMAIN_NAME:?DOMAIN_NAME is required}`) || Host(`www.${DOMAIN_NAME:?DOMAIN_NAME is required}`)) && (PathPrefix(`/api`) || PathPrefix(`/e/api`) || PathPrefix(`/posts/api`) || PathPrefix(`/pages/api`) || PathPrefix(`/account/api`) || PathPrefix(`/_allauth`) || PathPrefix(`/daddy`) || PathPrefix(`/admin`) || PathRegexp(`admin-dashboard`) || PathRegexp(`sitemap.*\\.xml$$`) || Path(`/robots.txt`) || Path(`/e/robots.txt`) || PathPrefix(`/static`) || PathPrefix(`/media`) || PathPrefix(`/health`) || PathPrefix(`/silk`) || PathPrefix(`/tinymce`) || PathPrefix(`/billing`) || PathPrefix(`/analytics`) || PathPrefix(`/files`) || PathPrefix(`/e/verification`) || PathPrefix(`/account/google`) || PathPrefix(`/account/gallery`) || PathPrefix(`/account/videos`) || PathPrefix(`/account/escort-registration`) || PathPrefix(`/account/escort-reviews`))"
       - "traefik.http.routers.django.priority=100"
@@ -276,6 +283,8 @@ services:
         --max-memory-per-child=200000
       env_file:
         - .env.docker
+      environment:
+        CELERY_EXPECTED_QUEUES: celery
       depends_on:
         redis:
           condition: service_healthy
@@ -283,6 +292,12 @@ services:
           condition: service_healthy
         migrator:
           condition: service_completed_successfully 
+      healthcheck:
+        test: ["CMD", "python3", "./celery_healthcheck.py"]
+        interval: 30s
+        timeout: 10s
+        retries: 3
+        start_period: 30s
       volumes:
         - geoip:/app/geoip 
       security_opt:
@@ -292,11 +307,131 @@ services:
       deploy:
         resources:
           limits:
-            cpus: "0.8"
-            memory: 384M
+            cpus: "${CELERY_WORKER_CPU_LIMIT:-0.6}"
+            memory: "${CELERY_WORKER_MEM_LIMIT:-256M}"
           reservations:
-            cpus: "0.15"
-            memory: 192M
+            cpus: "${CELERY_WORKER_CPU_RESERVATION:-0.1}"
+            memory: "${CELERY_WORKER_MEM_RESERVATION:-128M}"
+
+  celery_email_transactional:
+    image: ${DOCKER_IMAGE_BACKEND:-andreastuko/esc:latest}
+    restart: unless-stopped
+    command: >
+      celery -A esc worker
+      --loglevel=info
+      --queues=emails.transactional
+      --concurrency=2
+      --prefetch-multiplier=1
+      --max-tasks-per-child=100
+    env_file:
+      - .env.docker
+    environment:
+      CELERY_EXPECTED_QUEUES: emails.transactional
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "./celery_healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192M
+        reservations:
+          cpus: "0.1"
+          memory: 96M
+
+  celery_email_bulk:
+    image: ${DOCKER_IMAGE_BACKEND:-andreastuko/esc:latest}
+    restart: unless-stopped
+    command: >
+      celery -A esc worker
+      --loglevel=info
+      --queues=emails.bulk
+      --concurrency=1
+      --prefetch-multiplier=1
+      --max-tasks-per-child=50
+    env_file:
+      - .env.docker
+    environment:
+      CELERY_EXPECTED_QUEUES: emails.bulk
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "./celery_healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.35"
+          memory: 128M
+        reservations:
+          cpus: "0.05"
+          memory: 64M
+
+  celery_email_control:
+    image: ${DOCKER_IMAGE_BACKEND:-andreastuko/esc:latest}
+    restart: unless-stopped
+    command: >
+      celery -A esc worker
+      --loglevel=info
+      --queues=emails.control
+      --concurrency=1
+      --prefetch-multiplier=1
+      --max-tasks-per-child=50
+    env_file:
+      - .env.docker
+    environment:
+      CELERY_EXPECTED_QUEUES: emails.control
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "./celery_healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 96M
+        reservations:
+          cpus: "0.05"
+          memory: 48M
 
   celery_beat:
     image: ${DOCKER_IMAGE_BACKEND:-andreastuko/esc:latest}
