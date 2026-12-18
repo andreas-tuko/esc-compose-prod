@@ -1,6 +1,6 @@
 # ESC Platform: Production Deployment & Orchestration
 
-> **Stack**: Docker Compose v2 | **Edge Proxy**: Traefik v3.6.12 | **Frontend**: SvelteKit 5 | **Backend**: Django 5.2.17 / Daphne | **Database**: PostgreSQL 17 | **Cache**: Redis 8
+> **Stack**: Docker Compose v2 | **Edge Proxy**: Traefik v3.6.12 | **Frontend**: SvelteKit 5 | **Backend**: Django 5.2.20 / Daphne | **Database**: PostgreSQL 17 | **Cache**: Redis 8
 
 Production deployment repository for the **ESC Platform**, providing containerized multi-service orchestration, zero-downtime deployments, dual-router fallback routing, automated database backups, and edge TLS security.
 
